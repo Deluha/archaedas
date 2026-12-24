@@ -30,7 +30,7 @@ Each part has relatives; the search found no tool that combines them.
 | [Algen Agent Runtime](https://github.com/AlgenAI/algen-agent-runtime) (Apache-2.0, beta) | **The closest neighbour.** Python, PostgreSQL, agents. Records an unclear call, never repeats it by itself, and settles it through a lookup the tool declares or through a person. Approvals, budgets and crash recovery. | Source read 2026-12-24: the lookup's author must decide when "not found" is final; one process per database is supported, more is experimental; no recurring schedules, no trial of the user's own job and no record of missed runs were found. A broad framework, about 70,000 lines of Python. |
 | [LEDGER](https://github.com/aabhimittal/ledger) (MIT) | A tool can declare a lookup that settles an unclear call after a crash. | A small library, not a job engine. |
 | [crashresume](https://pypi.org/project/crashresume/) (MIT) | Crashes the user's own agent before and after every declared effect; reports lost and repeated ones. | Kills no real process and loses no replies. |
-| [ReplayGate](https://github.com/bessavagner/replaygate) (MIT), [EvalShift](https://github.com/evalshift/evalshift-cli) | Replay a recorded agent run against another model and compare. | Test tools beside an engine, not part of one. |
+| [ReplayGate](https://github.com/bessavagner/replaygate) (MIT), [EvalShift](https://github.com/evalshift/evalshift-cli) (Apache-2.0) | Replay a recorded agent run against another model and compare. | Test tools beside an engine, not part of one. |
 | [Kezar](https://github.com/Kezar-dev/Kezar) (Apache-2.0) | Agents stage writes, a person approves them as one "Action PR", placeholders resolve on commit. | Source read 2026-12-24: a call that errors is marked failed even if it may have happened; after a crash the operator is told to check by hand. |
 | [GitHub Agentic Workflows](https://github.github.com/gh-aw/) (MIT) | The agent cannot write; a separate job applies its requested writes. | Mostly GitHub-shaped; runs on Actions. |
 | [Temporal](https://docs.temporal.io/), [DBOS](https://docs.dbos.dev/), [Restate](https://docs.restate.dev/) | Resume after a crash. | An unrecorded step runs again; preventing the duplicate is the developer's job. |
@@ -38,7 +38,7 @@ Each part has relatives; the search found no tool that combines them.
 | [ActiveGraph](https://docs.activegraph.ai/) (Apache-2.0) | Rebuilds, forks and compares agent runs from a log. | Works on its own graph, not on outside actions. |
 | [Cordon](https://arxiv.org/abs/2606.17573), [Resume Means Resume](https://arxiv.org/abs/2608.03836) (papers) | Do not resend without evidence; test frameworks by killing processes. | Research, not a tool for one's own jobs. |
 
-What Archaedas adds, and must keep adding to be worth building: settlement rules the engine enforces instead of
+What Archaedas will add, and must keep adding to be worth building: settlement rules the engine enforces instead of
 each tool's author, trials with real kills and lost replies as the condition for going live, a reason for every run
 that did not happen, several workers on one database, and a core small enough to check exhaustively.
 
@@ -51,10 +51,10 @@ Named after the Titan vault of Uldaman and the two forges its keeper helped buil
 
 | Name | Lore | Role |
 |---|---|---|
-| **Tablets** | The Discs of Norgannon, the record of the world kept in the vault | The append-only record in PostgreSQL: runs, steps, actions, outcomes, decisions. |
+| **Tablets** | The Discs of Norgannon, the record of the world kept in the vault | The append-only record in PostgreSQL: runs, steps, actions, outcomes, decisions; and rebuilding the current state from it. |
 | **Ironaya** | The guardian behind the sealed door | The gate: the only way a job acts on the outside world. Records, performs and settles actions. |
 | **Wills** | The Forge of Wills, which gives constructs a will | Jobs: definitions, queue, workers, schedules, limits and the agent loop. |
-| **Origination** | The Forge of Origination, which rebuilds a world from its blueprint | Trials, rebuilds and, in v0.2, reruns. |
+| **Origination** | The Forge of Origination, which rebuilds a world from its blueprint | Trials and, in v0.2, reruns. |
 
 `archaedas` is the CLI.
 
@@ -72,47 +72,55 @@ A process works on an action under a **claim**, which expires if it is not renew
 | `started` | An attempt is recorded as about to happen. Committed before the call leaves. |
 | `unclear` | An attempt started and no trustworthy answer was recorded: timeout, dropped connection, ambiguous error, crash. |
 | `done` | The service confirmed it, a lookup found it, or a person said so. Final. |
-| `not_done` | The service refused it, it was found absent with no attempts left, or it will no longer be attempted (run cancelled, approval refused). Final. |
+| `not_done` | The service refused it, it was found absent or not sent with no attempts left, or it will no longer be attempted (run cancelled, approval refused). Final. |
 
-An action found absent with attempts left goes back to `intended`. Trying again after `not_done` is a new action.
+An action found absent or not sent, with attempts left, goes back to `intended`. Trying again after `not_done` is a new action.
 
 Every action declares how an unclear attempt is settled:
 
 | Kind | Settled by |
 |---|---|
 | `transactional` | It writes to the same PostgreSQL database, in the same transaction as its outcome, and cannot become unclear. |
-| `repeatable` | Sent again with the same key, only while more than one quiet period is left of the time the service promises to remember the key, counted from the first `started`. After that: `lookup` if one is declared, otherwise `ask`. |
+| `repeatable` | Sent again with the same key, only while attempts are left and more than one quiet period is left of the time the service promises to remember the key. That time counts from the first `started` and is checked in the transaction that records the new one. After that: `lookup` if one is declared, otherwise `ask`. |
 | `lookup` | A function asks the service whether the action happened, using the reference sent with it. With no clear answer within a declared time: `ask`. |
 | `ask` | A person answers. |
 
 Rules:
 
 1. **Never guess.** An error is a refusal only if the action's definition names it. A refusal settles only the
-   attempt it answers; the action is `not_done` only when no other attempt is unclear.
+   attempt it answers. The action becomes `not_done`, also by cancelling, only when no attempt is still open: every
+   one was refused, found absent or not sent.
 2. **Never repeat blindly.** An unclear action is not sent again until it is settled, except a `repeatable` one
    with its original key.
 3. **Absence needs time.** "Not found", or a person's "it did not happen", counts only if checked after the
-   declared quiet period, counted from the latest `started`. The quiet period is longer than the call's time limit,
-   the service's longest delay and its lookup's lag added together. The time limit also runs from `started`: it is
-   checked right before sending, and once it has passed the attempt is recorded as not sent.
-4. **Only the holder of the claim moves an action forward.** Starting an attempt, recording "not found" and
-   committing a `transactional` action each check, in the same transaction and with the action's row locked, that
-   the claim still holds and the action is not settled. Without the claim a process may only record the reply to
-   its own attempt, or that a lookup found the action; it never replaces `done`. A late answer that contradicts a
-   settled outcome is recorded and brought to a person.
+   declared quiet period, counted from the latest `started`. So a question is opened only after the quiet period,
+   and while it is open no attempt is started and no lookup records "not found". The quiet period is longer than
+   the call's time limit, the service's longest delay and its lookup's lag added together. The time limit also runs
+   from `started`: it is checked right before sending, and once it has passed the attempt is recorded as not sent.
+4. **Only the holder of the claim moves an action forward.** Starting an attempt, recording "not found", opening a
+   question and committing a `transactional` action each check, in the same transaction and with the action's row
+   locked, that the claim still holds and the action is not settled. Without the claim, only these may be recorded:
+   the reply to a process's own attempt, or that it was not sent; that a lookup found the action; a person's answer
+   to an open question; and a cancellation. None of them replaces `done`. A late answer that contradicts a settled
+   outcome is recorded beside it and brought to a person.
 5. **Three limits remain** for every kind except `transactional`: a request the service performs after the quiet
    period, a process frozen between its last check and the send, and a person who answers wrongly. Each can cause a
    duplicate or a wrong record. They are documented for every action, not hidden.
 
-Checked on 2026-12-24 with a throwaway model that tries every order of events: two workers, up to three crashes or
-pauses, lost and late replies. The first draft of these rules failed for every kind of action. The corrected rules
-had no failure in about 600,000 states per run, and removing any one of rules 1–4 brought failures back. The model
-covers one action at a time with small time values; Phase 2a builds the lasting version.
+The rules assume that the action is declared correctly (a lookup that misses or a key forgotten early breaks them)
+and that the database keeps what it committed (restoring an older backup does not).
+
+Checked on 2026-12-24 with a throwaway model that tries every order of events for two workers, with crashes,
+pauses, lost replies, cancelling and a person who answers late. Two earlier wordings failed. This one had no failure
+in two runs of about 700,000 states: two crashes or pauses with three attempts, and three with two. The limits of
+rule 5 were left out, and with them it fails, as the rule says. Removing any one of rules 1–4 brought failures back.
+The model covers one action at a time with small time values; Phase 2a builds the lasting version.
 
 ## Decisions and scope rules
 
-The permanent section: decisions stay here, in number order, when a release's section leaves this file. A dated
-note amends a decision; its original text is kept.
+The permanent section: decisions stay here, in number order, when a release's section leaves this file. Before that,
+every sign-off decision recorded under a phase that still applies is moved here with its date. A dated note amends a
+decision; its original text is kept.
 
 ### Owner decisions (2026-12-24)
 
@@ -172,14 +180,16 @@ note amends a decision; its original text is kept.
 
 ## Running a phase
 
-One development session per phase, in order; 2a and 2b count as two. A phase starts only when the previous phase's pull request is merged.
+One development session per phase, in order; 2a and 2b count as two. A phase starts only when
+the previous phase's pull request is merged; Phase 3 also needs the owner's dated "go" after Phase 2b.
 Kick-off prompt: "Implement Phase N of `ROADMAP.md` following its Running a phase section."
 
 1. **Read.** This file, then `CLAUDE.md` and the development skill (both exist from Phase 0 on).
 2. **Sign-off first.** Present the phase's sign-off items to the owner as concrete proposals (table layouts,
    signatures, CLI output samples) and wait for confirmation before writing code. Record each confirmed decision
    under the phase, dated, in the phase's first commit. Name every runtime dependency the phase adds.
-3. **Implement.** One commit per table row, in order, each passing the verify command.
+3. **Implement.** One commit per table row, in order, each passing the verify command (in Phase 0,
+   from commit 3 on).
 4. **Review.** A reviewer reads the whole phase diff before the pull request opens; its findings are fixed and
    reviewed again.
 5. **Deliver.** One pull request per phase; the Status row names it ("In review"). The next phase's first commit
@@ -207,7 +217,8 @@ Guidance, checks and CI. No product code.
 | 5 | Local test service: starts PostgreSQL 18 from the session-start hook and the dev container. |
 | 6 | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `RELEASE_NOTES.md`, pull request template. |
 
-Done when: a fresh session runs the verify command and passes with no manual step, and CI passes.
+Done when: in a fresh clone, the session-start hook and then the verify command pass with no other step, and CI
+passes.
 
 Sign-off: scope rules D6–D16 and the codenames; whether the process is ported from an existing repository of the
 owner; hard rules and ask-first list; distribution and import name (*proposed*: `archaedas`, free on PyPI on
@@ -217,7 +228,7 @@ owner; hard rules and ask-first list; distribution and import name (*proposed*: 
 
 | Commit | Content |
 |---|---|
-| 1 | Schema ledger: versioned SQL steps, applied under a lock; an unsupported schema version is refused. |
+| 1 | Schema ledger: versioned SQL steps, applied under a lock by one install and upgrade command; an unsupported schema version is refused. |
 | 2 | The record: append-only entries with order, time, run and type; roles that cannot update or delete it. |
 | 3 | Content store: large or private content kept apart from entries, one row per use with a salted fingerprint, erasable. |
 | 4 | Redaction when a value enters. |
@@ -274,9 +285,9 @@ real actions are built (*proposed*: a generic HTTP call and an email over SMTP);
 |---|---|
 | 1 | Job definitions and versions; a run is pinned to the version that started it. |
 | 2 | The queue: claim, renew and expire runs, reusing Phase 2a's claim; several workers on one database. |
-| 3 | Steps: a finished step returns its recorded result on resume; a step that no longer matches stops the run. |
+| 3 | Steps, including reads declared by name so that a trial can replace them: a finished step returns its recorded result on resume; a step that no longer matches stops the run. |
 | 4 | Retries with backoff for steps, never for unclear actions; waiting for a time or an inbox answer. |
-| 5 | Limits per run: duration, attempts, number of actions. Cancel and pause. |
+| 5 | Limits per run: duration, attempts, number of actions. Cancel and pause. Erasing a run's content, refused until the run has ended and its actions are settled (D11). |
 | 6 | `archaedas worker`, `runs start`, `list`, `show`, `pause`, `resume`, `cancel`, and `rebuild --check`. Docs and release-notes entry. |
 
 Done when: with four workers and random kills, 1,000 runs all finish and the stand-in shows no lost and no doubled
@@ -305,7 +316,8 @@ webhooks belongs in v0.1 (*proposed*: no).
 
 ### Phase 5 — Wills: the agent loop
 
-Archaedas runs the loop itself, so the author of an agent writes no recovery code.
+Archaedas runs the loop itself, so the author of an agent writes no recovery code
+beyond declaring how each action is settled.
 
 | Commit | Content |
 |---|---|
@@ -326,7 +338,7 @@ agent is told when an action is unclear or refused.
 
 | Commit | Content |
 |---|---|
-| 1 | Trial: run a job in a throwaway database on the test clock with scripted model answers, once without faults. Every action and read is replaced by the shipped stand-in, which behaves as the declared kind and gives the answers the author supplies; a missing one stops the trial. |
+| 1 | Trial: run a job in a throwaway database on the test clock with scripted model answers, once without faults. Every action and read is replaced by the shipped stand-in, which behaves as the declared kind and gives the answers the author supplies; a missing one stops the trial, and so does a network connection opened outside a declared action or read, where Python can detect it. |
 | 2 | Kill it at every step, lose every reply, deliver every event twice; recover; compare with the clean run. |
 | 3 | The report: each loss or duplicate as one short story, and what was not covered. |
 | 4 | The go-live rule: a job version that has not passed its trial cannot run against real services, whether started by a schedule, an event or by hand. |
@@ -346,7 +358,8 @@ Sign-off: the fault list; the report's layout; exit codes.
 | 2 | End-to-end test: a sample project adopting Archaedas through its own code alone. |
 | 3 | Release workflow and the release candidate v0.1.0rc1. |
 
-Done when: the sample project installs v0.1.0rc1 as a package and its end-to-end test passes.
+Done when: the sample project installs the v0.1.0rc1 wheel built by the release workflow into a clean environment,
+without publishing it, and its end-to-end test passes.
 
 **Release gate (the owner's, not a session's).** The owner adopts the candidate through a separate pull request in
 the consumer's repository. v0.1.0 is tagged once one real job has run for two weeks with no unexplained action or
