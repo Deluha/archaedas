@@ -4,117 +4,156 @@ The planned scope of the coming releases. `RELEASE_NOTES.md` (from Phase 0 on) r
 records what is planned. A release's section leaves this file when the release is tagged. Owner decisions are
 dated.
 
-The owner approved the concept and the decisions D1–D5 on 2026-12-24. Everything else in this file is a proposal,
-confirmed or changed at the sign-off of the phase that needs it.
+The owner approved the concept and the decisions D1–D6 on 2026-12-25. They replace an earlier plan for an automation
+backend, which stays in the git history. Everything else in this file is a proposal, confirmed or changed at the
+sign-off of the phase that needs it.
 
 ## Why
 
-AI agents now act on real systems, and the worst failures are silent. Surveyed on 2026-12-24:
+Backup tools check that the data came back. They rarely check that the database still *behaves*: that it refuses
+what it refused before. Tried on 2026-12-25 with a small PostgreSQL 16 database that has eight protections:
 
-| Gap | Today | Addressed in |
-|---|---|---|
-| Unclear outcomes | When a call succeeds but the reply is lost, the well-known durable engines by default run the step again and leave safety to the developer. Two young projects look the action up instead (see Prior art). | Phases 2a, 2b |
-| Runs that never start | A schedule can stop firing with no error anywhere; tools record what ran, rarely what did not. | Phase 4 |
-| Untested recovery | Engines test their own recovery. One small tool, crashresume, crashes the user's own agent at every effect, but only by raising an exception inside one process. None was found that also kills the real process, loses replies and repeats events. | Phase 6 |
-| Changing a model or prompt | Several test tools replay a recorded agent run against another model and compare its tool calls. None was found inside a job engine, working from the runs it already records. | v0.2 |
+| Copy | Data | Forbidden acts refused for the right reason | Permitted acts that work |
+|---|---|---|---|
+| Original | — | 8 of 8 | 4 of 4 |
+| Restored with owners and permissions | identical | 8 of 8 | 4 of 4 |
+| Restored with `--no-owner --no-acl`, a common shortcut | identical | 2 of 8 | 0 of 4 |
+| Restored in full, then one role setting changed | identical | 7 of 8; a protected record could be deleted | 4 of 4 |
 
-"None was found" means a search on 2026-12-24, not proof that none exists; small new projects are the likeliest to
-be missed. Search again at each phase's sign-off.
+In the last case the output of `pg_dump --schema-only` was also identical to the original's, because without `--create`
+it leaves out settings of a role in a database. In the third, the two refusals held only because nobody had any
+permission left. And in a first version of this trial one of the eight tests passed for a reason
+that had nothing to do with its protection. Its replacement, and the other seven, were each shown to fail once their
+protection was removed. Hence three of the rules below: test by trying, pair every refusal with an
+act that must succeed, and show that each test can fail.
+
+A second trial measured waking, on a 600 MB database:
+
+| Sleeping replica | Result |
+|---|---|
+| Already caught up | accepts connections in 0.1 seconds |
+| 1.7 GB of logs to replay | accepts writes in about 4 seconds |
+| The original crashed before its last log was archived | woke without an error, one million updated rows missing |
+| The original crashed while a log was being copied | a plain restore refused to start: the archive held half a file. A replica that follows logs just waits, without saying why |
+
+Waking is quick. Knowing whether what woke is complete and correct is the work.
 
 ### Prior art
 
-Each part has relatives; the search found no tool that combines them.
+Searched on 2026-12-25. Every part has relatives, some very close; the search found no tool that combines them. That
+is not proof that none exists. Most of the close ones are months old, so search again at the sign-off of Phases 2, 3
+and 8.
 
 | Project | What it already does | What is left |
 |---|---|---|
-| [Algen Agent Runtime](https://github.com/AlgenAI/algen-agent-runtime) (Apache-2.0, beta) | **The closest neighbour.** Python, PostgreSQL, agents. Records an unclear call, never repeats it by itself, and settles it through a lookup the tool declares or through a person. Approvals, budgets and crash recovery. | Source read 2026-12-24: the lookup's author must decide when "not found" is final; one process per database is supported, more is experimental; no recurring schedules, no trial of the user's own job and no record of missed runs were found. A broad framework, about 70,000 lines of Python. |
-| [LEDGER](https://github.com/aabhimittal/ledger) (MIT) | A tool can declare a lookup that settles an unclear call after a crash. | A small library, not a job engine. |
-| [crashresume](https://pypi.org/project/crashresume/) (MIT) | Crashes the user's own agent before and after every declared effect; reports lost and repeated ones. | Kills no real process and loses no replies. |
-| [ReplayGate](https://github.com/bessavagner/replaygate) (MIT), [EvalShift](https://github.com/evalshift/evalshift-cli) (Apache-2.0) | Replay a recorded agent run against another model and compare. | Test tools beside an engine, not part of one. |
-| [Kezar](https://github.com/Kezar-dev/Kezar) (Apache-2.0) | Agents stage writes, a person approves them as one "Action PR", placeholders resolve on commit. | Source read 2026-12-24: a call that errors is marked failed even if it may have happened; after a crash the operator is told to check by hand. |
-| [GitHub Agentic Workflows](https://github.github.com/gh-aw/) (MIT) | The agent cannot write; a separate job applies its requested writes. | Mostly GitHub-shaped; runs on Actions. |
-| [Temporal](https://docs.temporal.io/), [DBOS](https://docs.dbos.dev/), [Restate](https://docs.restate.dev/) | Resume after a crash. | An unrecorded step runs again; preventing the duplicate is the developer's job. |
-| [AWS Lambda durable functions](https://docs.aws.amazon.com/durable-execution/) | A step can be marked at-most-once; an interrupted one raises an error. | Finding out what happened is left to the developer. |
-| [ActiveGraph](https://docs.activegraph.ai/) (Apache-2.0) | Rebuilds, forks and compares agent runs from a log. | Works on its own graph, not on outside actions. |
-| [Cordon](https://arxiv.org/abs/2606.17573), [Resume Means Resume](https://arxiv.org/abs/2608.03836) (papers) | Do not resend without evidence; test frameworks by killing processes. | Research, not a tool for one's own jobs. |
+| [verification-instruments](https://github.com/Spundu/verification-instruments) (MIT) | **The closest neighbour.** Tries forbidden acts on a real PostgreSQL, checks the reason for the refusal, pairs them with permitted acts, and breaks guards to test the tests. | The acts are written by hand; no backup, no sealed list, no gate. Its author tried deriving them from migration text and dropped it, because missed guards went unnoticed. |
+| [Supabase continuity suite](https://github.com/supabase/postgres/pull/2797) (draft) | Checks behaviour as real roles across upgrades, restores and recovery. | Its own fixed test objects, not the user's database. |
+| [rlsautotest](https://github.com/unitautogen/rlsautotest) (Apache-2.0), [RLS Saboteur](https://github.com/mattmuller/rls-saboteur) (MIT) | Derive tests for row-level security from the catalogue; break each policy to see whether tests notice. | Row-level security only; no backup or restore. |
+| [backup-verify](https://github.com/DannyRuizB/backup-verify) (MIT) | Restores a backup and compares every row and the definitions of constraints, indexes, views, functions and triggers. | No permissions or row-level security; attempts no forbidden act. |
+| [Databasus](https://github.com/databasus/databasus) (Apache-2.0), [restoredrill](https://github.com/ahmadpiran/restoredrill) (MIT), [FireDrill](https://pkg.go.dev/github.com/kirilurbonas/FireDrill) (Apache-2.0) | Restore drills: row counts, freshness, hand-written checks, measured recovery time. | No derived refusals. |
+| [pgBackRest](https://github.com/pgbackrest/pgbackrest) (MIT) | Mature physical backup, log archiving and restore. | Checks bytes, not behaviour. A tool to build on, not to replace. |
+| [CloudNativePG hibernation](https://cloudnative-pg.io/docs/1.30/declarative_hibernation) | Puts a cluster to sleep and wakes it, primary first. | Kubernetes only; no proof on waking. |
 
-What Archaedas will add, and must keep adding to be worth building: settlement rules the engine enforces instead of
-each tool's author, trials with real kills and lost replies as the condition for going live, a reason for every run
-that did not happen, several workers on one database, and a core small enough to check exhaustively.
-
-Rehearsing a whole job and approving it as one list was considered as the leading idea and dropped, because Kezar
-already offers it. It returns in v0.2 as a feature.
+What Archaedas will add, and must keep adding to be worth building: refusals worked out from the database's own rules,
+each shown to be able to fail, sealed inside the backup, and a gate that stays shut until each is kept or accepted by
+name.
 
 ## Components
 
-Named after the Titan vault of Uldaman and the two forges its keeper helped build. The codenames are *proposed*.
+The names are the owner's (2026-12-25), except **Oath**, which is *proposed*.
 
-| Name | Lore | Role |
-|---|---|---|
-| **Tablets** | The Discs of Norgannon, the record of the world kept in the vault | The append-only record in PostgreSQL: runs, steps, actions, outcomes, decisions; and rebuilding the current state from it. |
-| **Ironaya** | The guardian behind the sealed door | The gate: the only way a job acts on the outside world. Records, performs and settles actions. |
-| **Wills** | The Forge of Wills, which gives constructs a will | Jobs: definitions, queue, workers, schedules, limits and the agent loop. |
-| **Origination** | The Forge of Origination, which rebuilds a world from its blueprint | Trials and, in v0.2, reruns. |
+| Name | Role |
+|---|---|
+| **The Discs** | Sealed copies: data, schema, roles, settings, a list of extensions, the Oath and a manifest of checksums. |
+| **The Oath** | What the database must refuse and must still allow, and a few questions with recorded answers. |
+| **The Earthen** | Sleeping replicas, the watcher that wakes them, and the gate. |
+| **Ground Tremor** | Drills. |
+| **Khaz'goroth's Seat** | The console. |
 
+A **twin** is a disposable copy of a database with no way to reach the outside. Every test runs on a twin.
 `archaedas` is the CLI.
 
-## How an action is settled
+Discs and Earthen use different kinds of copy, on purpose:
 
-The core of the project. Once confirmed at the Phase 2a sign-off, this section binds Phases 2a, 2b, 3 and 6; the
-table layout is not decided here.
+| | Disc | Earthen |
+|---|---|---|
+| Made for | Years | The next failure |
+| Form | Logical: stock `pg_dump` and `pg_dumpall` output | Physical: a base copy plus archived logs |
+| Opens on | Newer PostgreSQL versions | The same major version, processor type and text-sorting library |
+| Loses | Everything after it was sealed | What had not reached the archive |
 
-A process works on an action under a **claim**, which expires if it is not renewed. An action has one or more
-**attempts**; all carry the same key and reference, and their number has a declared limit.
+### Look
+
+The owner's direction (2026-12-25), used in the Seat, the documentation and the logo:
+
+- **Colours:** warm sandstone ochre, weathered bronze and dark basalt. Titan gold or ancient cyan lights up only when
+  an integrity check or a recovery is running.
+- **Mark:** a heavy geometric pillar, concentric vault rings, or a disc split like a seal.
+- **Type:** a wide geometric sans-serif, with a tabular monospace for checksums, times and hashes.
+- **Tagline:** Forged to endure. Ready to wake.
+
+## How the Oath works
+
+The core of the project. Once confirmed at the Phase 2 sign-off, this section binds every later phase; the file format
+is not decided here.
+
+1. **Derive.** Read the catalogue of a twin. For every protection found, work out one forbidden act and one similar act
+   that must succeed.
+2. **Prove.** Run both on the twin. Then, on another twin, remove that protection, with anything that depends on it,
+   and repeat: the forbidden act must now succeed. If it is still refused, the test proves nothing. (A row-security
+   policy is opened to every row, not dropped.)
+3. **Approve.** A person sees what changed since the last Disc and accepts it.
+4. **Seal.** The approved Oath goes into the Disc.
+5. **Keep.** After every restore, wake and drill, the acts run again on a twin of the result.
+
+Each protection has one state:
 
 | State | Meaning |
 |---|---|
-| `intended` | Recorded, no attempt open. |
-| `started` | An attempt is recorded as about to happen. Committed before the call leaves. |
-| `unclear` | An attempt started and no trustworthy answer was recorded: timeout, dropped connection, ambiguous error, crash. |
-| `done` | The service confirmed it, a lookup found it, or a person said so. Final. |
-| `not_done` | The service refused it, it was found absent or not sent with no attempts left, or it will no longer be attempted (run cancelled, approval refused). Final. |
-
-An action found absent or not sent, with attempts left, goes back to `intended`. Trying again after `not_done` is a new action.
-
-Every action declares how an unclear attempt is settled:
-
-| Kind | Settled by |
-|---|---|
-| `transactional` | It writes to the same PostgreSQL database, in the same transaction as its outcome, and cannot become unclear. |
-| `repeatable` | Sent again with the same key, only while attempts are left and more than one quiet period is left of the time the service promises to remember the key. That time counts from the first `started` and is checked in the transaction that records the new one. After that: `lookup` if one is declared, otherwise `ask`. |
-| `lookup` | A function asks the service whether the action happened, using the reference sent with it. With no clear answer within a declared time: `ask`. |
-| `ask` | A person answers. |
+| `proven` | Refused with the recorded reason, its permitted act succeeds, and removing the protection lets the forbidden act through. |
+| `unproven` | Found, but not tested or not shown to be able to fail. Always listed by name with the reason. |
+| `broken` | Was proven when sealed and is now missing, accepted, or refused for another reason. |
 
 Rules:
 
-1. **Never guess.** An error is a refusal only if the action's definition names it. A refusal settles only the
-   attempt it answers. The action becomes `not_done`, also by cancelling, only when no attempt is still open: every
-   one was refused, found absent or not sent.
-2. **Never repeat blindly.** An unclear action is not sent again until it is settled, except a `repeatable` one
-   with its original key.
-3. **Absence needs time.** "Not found", or a person's "it did not happen", counts only if checked after the
-   declared quiet period, counted from the latest `started`. So a question is opened only after the quiet period,
-   and while it is open no attempt is started and no lookup records "not found". The quiet period is longer than
-   the call's time limit, the service's longest delay and its lookup's lag added together. The time limit also runs
-   from `started`: it is checked right before sending, and once it has passed the attempt is recorded as not sent.
-4. **Only the holder of the claim moves an action forward.** Starting an attempt, recording "not found", opening a
-   question and committing a `transactional` action each check, in the same transaction and with the action's row
-   locked, that the claim still holds and the action is not settled. Without the claim, only these may be recorded:
-   the reply to a process's own attempt, or that it was not sent; that a lookup found the action; a person's answer
-   to an open question; and a cancellation. None of them replaces `done`. A late answer that contradicts a settled
-   outcome is recorded beside it and brought to a person.
-5. **Three limits remain** for every kind except `transactional`: a request the service performs after the quiet
-   period, a process frozen between its last check and the send, and a person who answers wrongly. Each can cause a
-   duplicate or a wrong record. They are documented for every action, not hidden.
+1. **Try it, never assume it.** Definitions are compared as well, because that is cheap and finds most losses, but a
+   matching definition never counts as proven.
+2. **The right reason.** A refusal counts only with the recorded error code and, where PostgreSQL gives one, the
+   recorded constraint. Row-level security often hides rows instead of raising an error; there the recorded result is
+   which rows are visible or changed.
+3. **As the real role.** Acts run in a session that logged in as the role they concern, or as a member of it if it
+   cannot log in. A superuser skips many protections, and settings of a role apply only at login.
+4. **Never on the original.** A forbidden act succeeds if its protection is gone. Acts run only on twins, which are
+   thrown away.
+5. **No silent gaps.** What cannot be derived is `unproven`, never left out. Every report says "N of M proven".
+6. **A sick database cannot vouch for itself.** A protection that vanished since the last Disc is shown to a person
+   before the new Disc is sealed. The first Oath has nothing to compare with, so the owner reads it in full.
+7. **No private data in the Oath.** It records how to choose a row, not the row's values.
+8. **The gate.** A woken database opens only when every act passes, or a person accepts each broken one by name. The
+   exception is recorded.
 
-The rules assume that the action is declared correctly (a lookup that misses or a key forgotten early breaks them)
-and that the database keeps what it committed (restoring an older backup does not).
+Limits, documented wherever the Oath is reported: it says nothing about rules that live only in application code,
+nothing about protections it lists as `unproven`, and nothing about one that was already missing when the first Oath
+was sealed.
 
-Checked on 2026-12-24 with a throwaway model that tries every order of events for two workers, with crashes,
-pauses, lost replies, cancelling and a person who answers late. Two earlier wordings failed. This one had no failure
-in two runs of about 700,000 states: two crashes or pauses with three attempts, and three with two. The limits of
-rule 5 were left out, and with them it fails, as the rule says. Removing any one of rules 1–4 brought failures back.
-The model covers one action at a time with small time values; Phase 2a builds the lasting version.
+## How a wake works
+
+1. The watcher runs on another machine than the original. After several failed checks it wakes the first wave.
+2. The replica replays every archived log but stays read-only.
+3. A twin made by copying the replica's files is opened for writing, and the last Disc's Oath runs there. Protections
+   added since are listed as `unproven`. The replica itself cannot run it: while it follows logs it refuses every
+   write, which would look like a kept Oath.
+4. Archaedas asks a person to open it, and shows the Oath, the last change held and whether the original still
+   answers from anywhere it can check. The person confirms that the original is cut off and cannot come back by itself.
+5. On yes, logs that arrived since the twin was made are replayed; if there were any, steps 3 and 4 run again. Then
+   the replica is opened to Archaedas alone, its definitions are compared once more with the twin's, and only then
+   are application roles let in.
+6. Scheduled jobs inside the database stay off until a person switches them on. Jobs outside it are the owner's to
+   stop; Archaedas lists the ones it was told about.
+7. The next wave starts only after the previous one is open. If a replica fails to wake or prove itself, another of the
+   same database is woken in its place; only one is ever opened.
+
+If the original comes back by itself before step 5, the replica goes back to sleep and nothing has changed.
 
 ## Decisions and scope rules
 
@@ -122,70 +161,64 @@ The permanent section: decisions stay here, in number order, when a release's se
 every sign-off decision recorded under a phase that still applies is moved here with its date. A dated note amends a
 decision; its original text is kept.
 
-### Owner decisions (2026-12-24)
+### Owner decisions (2026-12-25)
 
-- **An automation backend for AI agents (D1).** Long-running agent jobs come first; ordinary jobs use the same
-  engine.
-- **It always knows what happened (D2).** Every outside action ends as done or not done; an unclear one is looked
-  up or brought to a person; no job goes live until it survives being killed at every step.
-- **Python and PostgreSQL (D3).** A library and a CLI, not a hosted service.
-- **Its own small engine (D4).** Queue, schedules and recovery are built on PostgreSQL directly, on no other
-  workflow engine. Dependencies are kept low.
-- **The owner's own projects first (D5).** The first adoption is one of the owner's projects. Public polish comes
-  after it.
+- **A vault that wakes (D1).** A deep archive and recovery engine: Discs, Earthen, Ground Tremor and the Seat.
+- **The Oath is the core (D2).** A woken database opens only once it refuses, and answers, as the original did.
+- **Wake alone, ask to open (D3).** Archaedas wakes, catches up and proves a replica by itself. Taking over needs a
+  person's yes.
+- **Proven tools copy the bytes (D4).** Archaedas uses PostgreSQL's own tools and established backup tools instead
+  of a new backup engine.
+- **Exact words (D5).** A Disc is kept byte for byte. A woken database holds the same contents and keeps its Oath.
+- **Something new (D6).** The core must not already exist as an open source project. If a search at a sign-off finds
+  one that does the same, the session stops and asks the owner.
 
 ### Scope rules (*proposed*, confirmed in Phase 0)
 
-- **Generic and standalone (D6).** No name, table or convention of a project that uses Archaedas (a *consumer*)
+- **Python and PostgreSQL 18 first (D7).** A library and a CLI, not a hosted service. Dependencies are kept low.
+- **Generic and standalone (D8).** No name, table or convention of a project that uses Archaedas (a *consumer*)
   enters the package, and no other project of the owner is named in the repository or depended on.
-- **The record is append-only, enforced by the database (D7).** History is corrected by a new record, never by an
-  edit. The roles jobs run with cannot update or delete it. In v0.1 nothing leaves it; private content is erased
-  from the content store instead (D11).
-- **State is derived (D8).** The state of runs and actions is written in the same transaction as its entry and can be
-  rebuilt from the record alone, never from erasable content. A rebuild touches neither content nor claims.
-- **Ironaya is the only door (D9).** A job acts on the outside world only through a declared action. Reads and model
-  calls change nothing outside, so they are recorded steps that may be repeated. In v0.1 this is a rule for the job's author, checked by the trial where it can be, not a security boundary: Python code can
-  still open its own connection. Containing untrusted agents needs an isolated machine and is not promised.
-- **No secrets in the record (D10).** Credentials are read from the environment inside an action's function and are
-  never arguments. A declared redaction is applied when a value enters, and the running job uses the redacted form
-  too, so what is sent again equals what was sent first. A private value the action needs is stored as erasable
-  content instead.
-- **Private content can be forgotten (D11).** Prompts, answers and arguments are stored apart from the facts about
-  them, so content can be erased and the record still adds up. Content is erased only once its run has ended and its actions
-  are settled.
-- **Real services in tests (D12).** Database behaviour is tested on a real PostgreSQL 18, never a mock. Outside
-  services are tested against local stand-ins. No test calls a paid model or a live service.
-- **Never a live system (D13).** No test, workflow or development session connects to a consumer's systems.
-- **Own schema through its own ledger (D14).** Tables change only through versioned SQL steps the library applies
-  and records.
-- **Neutral towards models (D15).** The core depends on no model vendor; a vendor's client is an optional extra.
-- **Honest words (D16).** Documentation never says "exactly once", "proves" or "first" without the limits beside it.
+- **Readable without Archaedas (D9).** A Disc can be opened with stock PostgreSQL tools and a text editor. Every Disc
+  carries short instructions for doing so.
+- **Archaedas never rewrites or deletes a Disc (D10).** Real protection against an administrator or an attacker comes
+  from the storage: at least one copy is in locked storage or offline, under credentials the original does not hold.
+- **Two copies or a warning (D11).** Checksums find damage; only a second good copy repairs it. With one copy, the
+  Seat says so.
+- **Any error fails a restore (D12).** PostgreSQL's restore tool carries on after errors by default. Archaedas does not.
+- **Copies are dangerous (D13).** Restoring runs code chosen by the original's superusers. Twins have no network and
+  no production credentials.
+- **Secrets stay out (D14).** Archaedas never writes its own connection strings and keys to a Disc, a log or a report.
+  A Disc does contain any secret stored in the database itself, so it is as sensitive as the database. Whether role
+  password hashes are kept is a Phase 1 sign-off item.
+- **Real PostgreSQL in tests (D15).** Never a mock. No test connects to a consumer's systems.
+- **Honest words (D16).** Never "bit-rot-proof", "identical", "zero cost", "compliant" or "first" without the limits
+  beside them. A recovery time is a measured one, with its date.
 
 ## Status
 
 | Phase | Release | Status | Pull request |
 |---|---|---|---|
 | 0 — Development process | v0.1 | Not started | |
-| 1 — Tablets | v0.1 | Not started | |
-| 2a — Ironaya: the settlement core | v0.1 | Not started | |
-| 2b — Ironaya: ready to use | v0.1 | Not started | |
-| 3 — Wills: runs and recovery | v0.1 | Not started | |
-| 4 — Wills: schedules, events and missed runs | v0.1 | Not started | |
-| 5 — Wills: the agent loop | v0.1 | Not started | |
-| 6 — Origination: trials | v0.1 | Not started | |
-| 7 — First adoption and release | v0.1 | Not started | |
-| 8 — Reruns | v0.2 | Not started | |
-| 9 — Rehearsal and approval | v0.2 | Not started | |
-| 10 — A gate for outside agents | v0.2 | Not started | |
+| 1 — Twins | v0.1 | Not started | |
+| 2 — The Oath: regular protections | v0.1 | Not started | |
+| 3 — The Oath: row security, triggers and answers | v0.1 | Not started | |
+| 4 — The Discs | v0.1 | Not started | |
+| 5 — Ground Tremor | v0.1 | Not started | |
+| 6 — The Earthen: sleep and catch up | v0.1 | Not started | |
+| 7 — The Earthen: watch, prove, open | v0.1 | Not started | |
+| 8 — The Seat, first adoption and release | v0.1 | Not started | |
+| 9 — The First Night | v0.2 | Not started | |
+| 10 — Discs across versions | v0.2 | Not started | |
+| 11 — Takeover without a person | v0.2 | Not started | |
 
 ## Running a phase
 
-One development session per phase, in order; 2a and 2b count as two. A phase starts only when
-the previous phase's pull request is merged; Phase 3 also needs the owner's dated "go" after Phase 2b.
+One development session per phase, in order. A phase starts only when the previous phase's pull request is merged;
+Phase 4 also needs the owner's dated "go" after Phase 3.
 Kick-off prompt: "Implement Phase N of `ROADMAP.md` following its Running a phase section."
 
 1. **Read.** This file, then `CLAUDE.md` and the development skill (both exist from Phase 0 on).
-2. **Sign-off first.** Present the phase's sign-off items to the owner as concrete proposals (table layouts,
+2. **Sign-off first.** Present the phase's sign-off items to the owner as concrete proposals (file layouts,
    signatures, CLI output samples) and wait for confirmation before writing code. Record each confirmed decision
    under the phase, dated, in the phase's first commit. Name every runtime dependency the phase adds.
 3. **Implement.** One commit per table row, in order, each passing the verify command (in Phase 0,
@@ -199,10 +232,9 @@ Kick-off prompt: "Implement Phase N of `ROADMAP.md` following its Running a phas
 7. **Done.** Every row is committed, the phase's *Done when* holds, the verify command passes with PostgreSQL up,
    the review findings are closed and the docs are in.
 
-## v0.1 — It always knows what happened
+## v0.1 — A vault you can trust
 
-Goal: run a real agent job from one of the owner's projects, kill it at any moment, and have it finish with every
-outside action accounted for.
+Goal: seal one of the owner's databases, lose the original in a rehearsal, and open a replica that has kept its Oath.
 
 ### Phase 0 — Development process
 
@@ -213,167 +245,180 @@ Guidance, checks and CI. No product code.
 | 1 | `CLAUDE.md`: operating principles, hard rules, ask-first list. |
 | 2 | Agents, hooks, settings and the development skill. |
 | 3 | Package skeleton, the verify command and the repository's checkers with their tests. |
-| 4 | Pre-commit, secret scanning and CI with a PostgreSQL 18 service. |
+| 4 | Pre-commit, secret scanning and CI with PostgreSQL 18. |
 | 5 | Local test service: starts PostgreSQL 18 from the session-start hook and the dev container. |
 | 6 | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `RELEASE_NOTES.md`, pull request template. |
 
 Done when: in a fresh clone, the session-start hook and then the verify command pass with no other step, and CI
 passes.
 
-Sign-off: scope rules D6–D16 and the codenames; whether the process is ported from an existing repository of the
+Sign-off: scope rules D7–D16 and the name Oath; whether the process is ported from an existing repository of the
 owner; hard rules and ask-first list; distribution and import name (*proposed*: `archaedas`, free on PyPI on
 2026-12-24); Python versions (*proposed*: 3.11 or newer).
 
-### Phase 1 — Tablets
+### Phase 1 — Twins
+
+A faithful, isolated copy of a database. Everything later depends on it.
 
 | Commit | Content |
 |---|---|
-| 1 | Schema ledger: versioned SQL steps, applied under a lock by one install and upgrade command; an unsupported schema version is refused. |
-| 2 | The record: append-only entries with order, time, run and type; roles that cannot update or delete it. |
-| 3 | Content store: large or private content kept apart from entries, one row per use with a salted fingerprint, erasable. |
-| 4 | Redaction when a value enters. |
-| 5 | Derived state; `rebuild()` rebuilds it beside the current state, reports the first difference, then replaces it. |
-| 6 | Docs and release-notes entry. |
+| 1 | Starting and removing an isolated PostgreSQL, with no network; leftovers of a killed run are found and removed. |
+| 2 | Capture: database, roles, memberships, settings of the database and of its roles, extensions and versions. Read-only on the original. |
+| 3 | Restore into a twin; any error fails it (D12). |
+| 4 | Compare: contents, definitions, owners, permissions and settings, original against twin, from one consistent snapshot. |
+| 5 | What was not captured, listed by name (server configuration files, jobs outside the database, secrets). |
+| 6 | `archaedas twin`. Docs and release-notes entry. |
 
-Done when: two processes appending at once never lose or reorder an entry within a run, an `UPDATE` or `DELETE` by
-the job role is refused by the database, a deliberately damaged state table is reported and repaired, and a rebuild
-after an erasure reports no difference.
+Done when: a test database using every object type on the supported list gives a twin with no difference; each of the
+two failed copies in Why is reported with the right names; and a missing extension fails with its name.
 
-Sign-off: table layouts and entry types; how entries are ordered between concurrent writers; the roles; what a
-fingerprint covers after content is erased; connection settings and the install and upgrade command; that Archaedas
-is a schema inside the consumer's own database, which `transactional` needs; that it turns `synchronous_commit` on
-for its own writes, because without it a database crash can lose a `started` entry.
+Sign-off: how twins are isolated (*proposed*: Docker containers without a network); the role Archaedas connects as, and
+what it cannot capture without superuser rights; role password hashes; the supported list; how contents are compared
+on large tables.
 
-### Phase 2a — Ironaya: the settlement core
-
-The heart of the project, usable alone from any Python program.
+### Phase 2 — The Oath: regular protections
 
 | Commit | Content |
 |---|---|
-| 1 | A small program that tries every order of events the settlement rules allow and checks that none breaks a rule; it runs in CI. |
-| 2 | Declaring an action: name, function, kind, refusals, time limit, quiet period, key lifetime, attempts. Every time rule reads one clock, which tests can move. |
-| 3 | A stand-in service that can lose replies, delay requests, remember keys and be asked what it received. Shipped in the package: trials use it too. |
-| 4 | Performing an action: a stable key, attempts, and a claim checked in the same transaction that records `started`. |
-| 5 | Settling: repeat, look up or ask; `settle()`, which any later process calls to pick up actions whose process died; questions answered from Python, each answer recorded. |
-| 6 | Kill test: for every kind, a real process is killed before and after every database write, before sending, after the service acted but before the reply is read, and after it is read. A second pass pauses the process until its claim has expired and wakes it. Docs and release-notes entry. |
+| 1 | The Oath's format: protections, acts, expected results, states. Readable as text. |
+| 2 | Derive and run acts for `NOT NULL`, `CHECK`, unique, primary-key and foreign-key rules. |
+| 3 | The same for permissions on tables, columns, schemas and functions, and for append-only tables (`UPDATE`, `DELETE`, `TRUNCATE`). |
+| 4 | Prove: remove each protection on a twin and run its acts again. |
+| 5 | Inventory: every protection in the catalogue, so that anything not derived is listed as `unproven`. |
+| 6 | `archaedas oath derive`, `check` and `show`. Docs and release-notes entry. |
 
-Done when: across every kill and pause point and kind, the stand-in shows no lost and no doubled action, except the
-limits named in rule 5.
+Done when: on a test database whose protections are written down by hand, every one is listed as `proven` or
+`unproven` and none is missing; removing any `proven` one makes `check` name exactly what
+was removed; and a role that has lost all its permissions is reported as `broken`, not as kept.
 
-Sign-off: the states, kinds and rules in How an action is settled; the declaration's Python shape; default time
-limits, quiet periods and attempts. Read Algen's source again first.
+Sign-off: How the Oath works; the format; what counts as a protection; how a valid row is made for a forbidden act
+(*proposed*: copy an existing row and change one thing; an empty table is `unproven`). Search the prior art again
+first.
 
-### Phase 2b — Ironaya: ready to use
-
-| Commit | Content |
-|---|---|
-| 1 | The CLI: `archaedas settle` and the inbox of open questions. |
-| 2 | Two real actions, tested on local stand-ins. |
-| 3 | A one-command demo that kills a refund mid-call and settles it. Docs and release-notes entry. |
-
-Done when: the demo runs from a fresh checkout and ends with one refund.
-
-**Go or no-go.** The owner tries Ironaya on one real action in one of their own projects, compares it with doing the
-same in Algen, and decides whether to continue.
-
-Sign-off: which project and action the go or no-go is judged on (recorded here by role only, D6), and so which two
-real actions are built (*proposed*: a generic HTTP call and an email over SMTP); the inbox commands.
-
-### Phase 3 — Wills: runs and recovery
+### Phase 3 — The Oath: row security, triggers and answers
 
 | Commit | Content |
 |---|---|
-| 1 | Job definitions and versions; a run is pinned to the version that started it. |
-| 2 | The queue: claim, renew and expire runs, reusing Phase 2a's claim; several workers on one database. |
-| 3 | Steps, including reads declared by name so that a trial can replace them: a finished step returns its recorded result on resume; a step that no longer matches stops the run. |
-| 4 | Retries with backoff for steps, never for unclear actions; waiting for a time or an inbox answer. |
-| 5 | Limits per run: duration, attempts, number of actions. Cancel and pause. Erasing a run's content, refused until the run has ended and its actions are settled (D11). |
-| 6 | `archaedas worker`, `runs start`, `list`, `show`, `pause`, `resume`, `cancel`, and `rebuild --check`. Docs and release-notes entry. |
+| 1 | Row-level security: which rows each role sees and may change. |
+| 2 | Triggers that guard: attempted automatically only where an ordinary act is refused by the trigger; otherwise `unproven`. |
+| 3 | Acts written by the owner, for custom triggers and rules, proved like the derived ones. |
+| 4 | Role settings and attributes that switch protections off, such as superuser, `BYPASSRLS` and `session_replication_role`. |
+| 5 | Questions with recorded answers that new data does not change, written by the owner; one that gives two different answers on the same twin is refused. |
+| 6 | Changes since the last Oath, and a person's approval of them. |
+| 7 | A one-command demo of the four copies in Why. Docs and release-notes entry. |
 
-Done when: with four workers and random kills, 1,000 runs all finish and the stand-in shows no lost and no doubled
-action, with the random seed printed; on a test clock, a run that waits for a day finishes on its own version while
-a newer one is registered beside it, and stops with a stated reason if its version's code is gone.
+Done when: the demo runs from a fresh checkout and reports the counts in Why, or states why they differ; and a role
+setting that disables a trigger is caught although every definition matches.
 
-Sign-off: the job's Python shape; what counts as the same job version; how steps are matched on resume; claim and
-retry defaults.
+**Go or no-go.** The owner runs the Oath on a copy of one of their own databases and decides whether to continue.
+*Proposed* measures: at least 80% of protections proven without hand-written acts, no false `broken`, and at least one
+finding or gap the owner considers worth knowing. If it stops here, the Oath is useful alone as a restore check.
 
-### Phase 4 — Wills: schedules, events and missed runs
+Sign-off: which database the go or no-go is judged on (recorded here by role only, D8); the measures; how row
+security is tried with the owner's own way of naming the current user or tenant. Search the prior art again first.
 
-| Commit | Content |
-|---|---|
-| 1 | Schedules with time zones; each due time creates at most one run. |
-| 2 | Events: accepted once per event id, from Python and the CLI. |
-| 3 | Expected runs: each due time and event ends as `ran` or `did not run`, with a reason. Pausing a job and a limit on its concurrent runs are added here. |
-| 4 | Catching up after downtime: missed due times are recorded, then run or skipped by a declared rule. |
-| 5 | `archaedas why <job> [time]`: why it ran, or why it did not. It works out due times itself, so it also answers while no worker is running. |
-| 6 | Docs and release-notes entry. |
-
-Done when: stopping the backend across several due times leaves none unexplained, and `why` gives the right reason
-for each cause in the list.
-
-Sign-off: the list of reasons (Phase 6 adds "trial not passed"); the default catch-up rule; clock-change behaviour; whether a small HTTP receiver for
-webhooks belongs in v0.1 (*proposed*: no).
-
-### Phase 5 — Wills: the agent loop
-
-Archaedas runs the loop itself, so the author of an agent writes no recovery code
-beyond declaring how each action is settled.
+### Phase 4 — The Discs
 
 | Commit | Content |
 |---|---|
-| 1 | Agent definition: instructions, model, allowed actions, allowed reads (calls that change nothing), limits. |
-| 2 | The loop: ask the model, record the answer, perform the requested action through Ironaya or do the read, record the result, repeat. |
-| 3 | Model interface, a scripted model for tests, and one real vendor as an extra. |
-| 4 | Limits on tokens and money, checked before each model call; a call whose answer was lost counts at its maximum cost. |
-| 5 | Actions that need approval before they start, using the same inbox. |
-| 6 | Docs, an example agent and release-notes entry. |
+| 1 | The Disc's layout: PostgreSQL's own dump files, roles, settings, extensions, Oath, instructions, and a manifest with checksums of the files and of each table's contents. |
+| 2 | Seal: capture, restore into a twin, derive or check the Oath, get approval, then write. A Disc appears complete or not at all. |
+| 3 | A chain: each manifest names the previous Disc's fingerprint. The latest fingerprint can be printed or sent elsewhere, because one kept only beside the Disc can be forged with it. |
+| 4 | Storage: a local folder and an S3-compatible bucket with object lock; two or more places per vault. |
+| 5 | Verify and repair: re-read every copy, replace a damaged one from a good one, never the reverse. The damaged file is kept aside. |
+| 6 | Encryption, and a check that the key opens the Disc before it counts as sealed. |
+| 7 | `archaedas seal`, `list`, `verify` and `restore`. Docs and release-notes entry. |
 
-Done when: an agent killed at any step resumes without asking the model again for an answer already recorded, and
-stops before a call that could exceed its limit.
+Done when: a kill at any point of sealing leaves no half Disc that counts; one changed byte in any file is found and
+repaired from the other copy; damage in both copies is reported and not "repaired"; a Disc is restored with
+stock tools by following only its own instructions; and after an attempt to
+overwrite or delete one in the locked bucket, the sealed version is still restored.
 
-Sign-off: the agent's Python shape; the first vendor (*proposed*: Anthropic); how prices are supplied; what the
-agent is told when an action is unclear or refused.
+Sign-off: the layout; the lock's mode and length (a strict lock cannot be shortened, and storage is paid until it
+ends); encryption and who keeps the key; whether approval can wait, so that a scheduled seal is stored as "awaiting
+approval"; and how a Disc relates to legal duties to erase personal data (*proposed* for v0.1: documented as the
+owner's responsibility, with an erasure list in Later).
 
-### Phase 6 — Origination: trials
-
-| Commit | Content |
-|---|---|
-| 1 | Trial: run a job in a throwaway database on the test clock with scripted model answers, once without faults. Every action and read is replaced by the shipped stand-in, which behaves as the declared kind and gives the answers the author supplies; a missing one stops the trial, and so does a network connection opened outside a declared action or read, where Python can detect it. |
-| 2 | Kill it at every step, lose every reply, deliver every event twice; recover; compare with the clean run. |
-| 3 | The report: each loss or duplicate as one short story, and what was not covered. |
-| 4 | The go-live rule: a job version that has not passed its trial cannot run against real services, whether started by a schedule, an event or by hand. |
-| 5 | Checks an action's author runs against the service's own sandbox: does the lookup find what was sent, does the key prevent a duplicate? This repository tests them on stand-ins only. |
-| 6 | `archaedas trial`. Docs and release-notes entry. |
-
-Done when: a set of deliberately broken jobs is caught, each with a story naming the right step; a correct job
-passes; and a trial of 20 steps finishes within a minute.
-
-Sign-off: the fault list; the report's layout; exit codes.
-
-### Phase 7 — First adoption and release
+### Phase 5 — Ground Tremor
 
 | Commit | Content |
 |---|---|
-| 1 | Adoption guide: database, roles, credentials, running a worker, backups, and that restoring an older backup forgets actions already sent. |
-| 2 | End-to-end test: a sample project adopting Archaedas through its own code alone. |
-| 3 | Release workflow and the release candidate v0.1.0rc1. |
+| 1 | A drill: restore a Disc into a twin, compare its contents with the manifest, run the Oath, time each stage. |
+| 2 | Planted damage: a changed byte, a missing role, a dropped permission, a disabled trigger. Each must be caught by the right check. |
+| 3 | The drill record: what was tested, what was not, how long it took, on which version. Kept beside the Disc, never inside it. |
+| 4 | Running drills on a schedule from the system's own scheduler, and an alert command when one fails or did not run. |
+| 5 | `archaedas tremor`. Docs and release-notes entry. |
 
-Done when: the sample project installs the v0.1.0rc1 wheel built by the release workflow into a clean environment,
-without publishing it, and its end-to-end test passes.
+Done when: every planted damage is reported under its own name; a check switched off on purpose makes the drill fail;
+and a drill that did not run is reported as missing.
+
+Sign-off: the damage list; which Discs are drilled and how often; the alert's form (*proposed*: a command the owner
+supplies).
+
+### Phase 6 — The Earthen: sleep and catch up
+
+| Commit | Content |
+|---|---|
+| 1 | The base copy and the log archive, through the chosen tool. |
+| 2 | A sleeping replica: files and settings ready, nothing running. |
+| 3 | Stirring: it wakes at set times to replay new logs and sleeps again, so a real wake has little to replay. |
+| 4 | Freshness: the time of the last change held, missing or incomplete logs, and logs still waiting on the original. |
+| 5 | Refreshing the base copy without a moment in which no replica could wake. |
+| 6 | `archaedas earthen create`, `stir` and `status`. Docs and release-notes entry. |
+
+Done when: both failures in Why are reported in plain words, before a wake where the original can still be asked;
+a replica that stirred hourly wakes with only the last hour to replay; and the original's disk never fills
+unnoticed because logs cannot be archived.
+
+Sign-off: the tool for base copies and logs (*proposed*: pgBackRest, called as a program; the alternative is
+PostgreSQL's own tools); where replicas live; stirring and refresh times.
+
+### Phase 7 — The Earthen: watch, prove, open
+
+| Commit | Content |
+|---|---|
+| 1 | The states of a wake as a small program that tries every order of events, including an original that comes back, a watcher that restarts, and a stir or refresh under way; it runs in CI. |
+| 2 | The watcher: health checks, how many failures count, and its own sign of life. |
+| 3 | Wake and catch up; prove on a twin of the replica. |
+| 4 | The gate: application roles shut out, a person's yes, a last comparison, then open. Exceptions are named and recorded. |
+| 5 | Jobs inside the database stay off until switched on. |
+| 6 | Waves: the database first, then further replicas or commands the owner lists. |
+| 7 | `archaedas watch`, `wake` and `open`. Docs and release-notes entry, with how to go back to the original site afterwards. |
+
+Done when: in the model and in tests with real processes, no order of events opens a replica without a person's yes
+or lets an application in before the Oath is kept or its exceptions accepted; a watcher killed at any step resumes or
+stops safely; and an original that returns before the yes sends the replica back to sleep.
+
+Sign-off: How a wake works; how the gate shuts applications out; how the person is asked and identified; what the
+owner must do to cut off the original, written as a checklist.
+
+### Phase 8 — The Seat, first adoption and release
+
+| Commit | Content |
+|---|---|
+| 1 | `archaedas seat`: age of the last Disc, last verified checksum, Oath, readiness, possible loss, last measured recovery time. One screen, in the project's look; also as JSON. |
+| 2 | A recovery estimate from past drills and wakes, with their dates; "not measured" when there are none. |
+| 3 | Adoption guide: roles, storage, keys, the watcher's machine, cutting off the original. |
+| 4 | End-to-end test: a sample project is sealed, lost, woken, proven and opened. |
+| 5 | Release workflow and the release candidate v0.1.0rc1. |
+
+Done when: the end-to-end test passes from the v0.1.0rc1 wheel in a clean environment, without publishing it, and the
+Seat never shows a good state while a check behind it is overdue.
 
 **Release gate (the owner's, not a session's).** The owner adopts the candidate through a separate pull request in
-the consumer's repository. v0.1.0 is tagged once one real job has run for two weeks with no unexplained action or
-missed run.
+the consumer's repository. v0.1.0 is tagged after one real database has been sealed and drilled for two weeks, and a
+rehearsed loss has ended in an opened replica on a separate machine.
 
-Sign-off: where PostgreSQL and the worker run; the tag policy and package index.
+Sign-off: the Seat's layout (*proposed*: the terminal in v0.1, a web page later); the logo; the tag policy and package
+index.
 
-## v0.2 — Try before you change (*proposed*)
+## v0.2 — Endure (*proposed*)
 
 | Phase | Content |
 |---|---|
-| 8 — Reruns | Run past jobs again with another model or prompt, answering reads from the record and performing nothing; compare the actions each would take. A question the record cannot answer is shown as unknown, never invented. |
-| 9 — Rehearsal and approval | Hold a whole job's actions, approve them as one list, check again what the agent relied on, then perform them. |
-| 10 — A gate for outside agents | Offer Ironaya's actions over MCP, so agents such as Claude Code can use them. What bypasses the gate is documented. |
+| 9 — The First Night | Before clean-up jobs are switched on again, run them on a twin and show what each would delete, now and at chosen later dates. Hold any that would break a stated promise or delete far more than usual. |
+| 10 — Discs across versions | Open old Discs on each new PostgreSQL version and check the Oath there. The Disc carries what it needs to run its original version, and shows the version and date it was last proven on. |
+| 11 — Takeover without a person | Only where the original can be shut out for certain, for example by stopping its server. Otherwise it still asks. Amends D3, so it needs the owner's decision. |
 
 Each gets its commits, *Done when* and sign-off in a planning session after v0.1.
 
@@ -381,13 +426,15 @@ Each gets its commits, *Done when* and sign-off in a planning session after v0.1
 
 | Risk | Response |
 |---|---|
-| Neighbours already settle unclear outcomes, and Algen is well ahead in features. | Phases 2a and 2b come early and are useful alone. The go or no-go compares with Algen directly. Read Algen again before Phase 2a and Kezar before Phase 9. |
-| Many services offer no lookup and no key. | `ask` is a first-class answer; the documentation lists what each real action can and cannot promise. |
-| The engine grows into a general workflow platform. | D4 says small. Fan-out, sub-jobs and a visual editor are not planned. |
-| A trial gives false confidence. | It states what it covered and never says "bug-free". |
-| The process weighs more than the product. | The go or no-go after Phase 2b. |
+| The Oath cannot be worked out for enough protections. | It comes before the vault. The go or no-go after Phase 3 decides with numbers from a real database. |
+| A neighbour adds the same idea. | D6: search again before Phases 2, 3 and 8. |
+| Two live databases after a takeover. | D3: a person decides, with a checklist. The states of a wake are tried in every order. |
+| False confidence. | "N of M proven", `unproven` listed by name, planted damage in every drill. |
+| A Disc sealed after a break-in brings the intruder back. | Older Discs are kept, twins are isolated, and a person sees what changed. Archaedas does not claim to detect intrusions. |
+| Large databases make twins slow or costly. | Sizes and times are measured from Phase 1 on. Sampling is possible only if the report says so. |
+| pgBackRest nearly stopped in 2026 for lack of funding. | Discs need only PostgreSQL's own tools (D9). |
 
 ## Later
 
-A read-only web view, an HTTP API, webhooks, more ready-made actions, rebuilding a run with one cause removed,
-alerts, retention of the record.
+Finding the newest Disc that still keeps its Oath after slow damage, an erasure list applied at every wake, a web
+version of the Seat, other databases, restoring to a chosen moment, whole-environment recovery beyond the database.
