@@ -145,9 +145,10 @@ was sealed.
    write, which would look like a kept Oath.
 4. Archaedas asks a person to open it, and shows the Oath, the last change held and whether the original still
    answers from anywhere it can check. The person confirms that the original is cut off and cannot come back by itself.
-5. On yes, logs that arrived since the twin was made are replayed; if there were any, steps 3 and 4 run again. Then
-   the replica is opened to Archaedas alone, its definitions are compared once more with the twin's, and only then
-   are application roles let in.
+5. On yes, logs that arrived since the twin was made are replayed; if there were any, steps 3 and 4 run again. Then the
+   replica is opened to Archaedas alone and its definitions are compared once more with the twin's. If the owner named a
+   command to run before opening, it runs now and must succeed, and the Oath is checked again on a new twin of the
+   replica; if either fails, the gate stays shut. Only then are application roles let in.
 6. Scheduled jobs inside the database stay off until a person switches them on. Jobs outside it are the owner's to
    stop; Archaedas lists the ones it was told about.
 7. The next wave starts only after the previous one is open. If a replica fails to wake or prove itself, another of the
@@ -305,10 +306,13 @@ first.
 | 4 | Role settings and attributes that switch protections off, such as superuser, `BYPASSRLS` and `session_replication_role`. |
 | 5 | Questions with recorded answers that new data does not change, written by the owner; one that gives two different answers on the same twin is refused. |
 | 6 | Changes since the last Oath, and a person's approval of them. |
-| 7 | A one-command demo of the four copies in Why. Docs and release-notes entry. |
+| 7 | The Oath as a restore check for backups made by another tool: `archaedas oath check` compares an approved Oath with a twin built from a stock `pg_dump` file, read from a path or from standard input, or with a twin of a database that has already been restored. No Disc is needed. A decrypted dump read from standard input is never written to disk outside the twin. Roles, and settings of a role in a database, come from a separate file the owner names; without it a missing role fails the restore by name (D12), and the settings are listed as not captured. |
+| 8 | A one-command demo of the four copies in Why. Docs and release-notes entry. |
 
-Done when: the demo runs from a fresh checkout and reports the counts in Why, or states why they differ; and a role
-setting that disables a trigger is caught although every definition matches.
+Done when: the demo runs from a fresh checkout and reports the counts in Why, or states why they differ; a role
+setting that disables a trigger is caught although every definition matches; and a dump restored without owners and
+permissions, by Archaedas or by hand, is reported with the same broken protections in both cases, although every row is
+present.
 
 **Go or no-go.** The owner runs the Oath on a copy of one of their own databases and decides whether to continue.
 *Proposed* measures: at least 80% of protections proven without hand-written acts, no false `broken`, and at least one
@@ -337,7 +341,7 @@ overwrite or delete one in the locked bucket, the sealed version is still restor
 Sign-off: the layout; the lock's mode and length (a strict lock cannot be shortened, and storage is paid until it
 ends); encryption and who keeps the key; whether approval can wait, so that a scheduled seal is stored as "awaiting
 approval"; and how a Disc relates to legal duties to erase personal data (*proposed* for v0.1: documented as the
-owner's responsibility, with an erasure list in Later).
+owner's responsibility, with a command before opening in Phase 7).
 
 ### Phase 5 — Ground Tremor
 
@@ -347,10 +351,13 @@ owner's responsibility, with an erasure list in Later).
 | 2 | Planted damage: a changed byte, a missing role, a dropped permission, a disabled trigger. Each must be caught by the right check. |
 | 3 | The drill record: what was tested, what was not, how long it took, on which version. Kept beside the Disc, never inside it. |
 | 4 | Running drills on a schedule from the system's own scheduler, and an alert command when one fails or did not run. |
-| 5 | `archaedas tremor`. Docs and release-notes entry. |
+| 5 | Many databases with one schema, such as a service with one database per customer: one approved Oath is checked against each of them, with a result per database. Where role names differ between them, the owner maps each role to a neutral name the Oath uses. A protection that one database lacks, or has in addition, is named for that database and never averaged away. A drill can take a different database each time, and lists those not drilled within the period the owner sets. |
+| 6 | `archaedas tremor`. Docs and release-notes entry. |
 
-Done when: every planted damage is reported under its own name; a check switched off on purpose makes the drill fail;
-and a drill that did not run is reported as missing.
+Done when: every planted damage is reported under its own name; a check switched off on purpose makes the drill fail; a
+drill that did not run is reported as missing; and among several databases checked against one Oath, with different role
+names, a protection missing from one or added to one is reported for that database only, and the others are reported as
+kept.
 
 Sign-off: the damage list; which Discs are drilled and how often; the alert's form (*proposed*: a command the owner
 supplies).
@@ -381,16 +388,20 @@ PostgreSQL's own tools); where replicas live; stirring and refresh times.
 | 2 | The watcher: health checks, how many failures count, and its own sign of life. |
 | 3 | Wake and catch up; prove on a twin of the replica. |
 | 4 | The gate: application roles shut out, a person's yes, a last comparison, then open. Exceptions are named and recorded. |
-| 5 | Jobs inside the database stay off until switched on. |
-| 6 | Waves: the database first, then further replicas or commands the owner lists. |
-| 7 | `archaedas watch`, `wake` and `open`. Docs and release-notes entry, with how to go back to the original site afterwards. |
+| 5 | A command before opening: the owner may name one command that must succeed after the person's yes and before any application is let in, for example one that repeats the erasures of personal data made since the copy. It writes to the database, so it never runs before the yes, while the replica can still go back to sleep. The Oath is checked again after it, on a new twin of the result. The same command can be named for a restored Disc and for a drill. If it is declared and fails, or did not run, the database stays closed. Archaedas records that it ran, when and with what result, never its output. |
+| 6 | Jobs inside the database stay off until switched on. |
+| 7 | Waves: the database first, then further replicas or commands the owner lists. |
+| 8 | `archaedas watch`, `wake` and `open`. Docs and release-notes entry, with how to go back to the original site afterwards. |
 
 Done when: in the model and in tests with real processes, no order of events opens a replica without a person's yes
 or lets an application in before the Oath is kept or its exceptions accepted; a watcher killed at any step resumes or
-stops safely; and an original that returns before the yes sends the replica back to sleep.
+stops safely; an original that returns before the yes sends the replica back to sleep; a replica older than an erasure
+is not opened until the declared command has succeeded; and a command that fails or is killed halfway leaves the gate
+shut.
 
 Sign-off: How a wake works; how the gate shuts applications out; how the person is asked and identified; what the
-owner must do to cut off the original, written as a checklist.
+owner must do to cut off the original, written as a checklist; whether the command before opening may change data the
+Oath's recorded answers depend on, and how those answers are then judged.
 
 ### Phase 8 — The Seat, first adoption and release
 
@@ -436,5 +447,5 @@ Each gets its commits, *Done when* and sign-off in a planning session after v0.1
 
 ## Later
 
-Finding the newest Disc that still keeps its Oath after slow damage, an erasure list applied at every wake, a web
-version of the Seat, other databases, restoring to a chosen moment, whole-environment recovery beyond the database.
+Finding the newest Disc that still keeps its Oath after slow damage, a web version of the Seat, other databases,
+restoring to a chosen moment, whole-environment recovery beyond the database.
